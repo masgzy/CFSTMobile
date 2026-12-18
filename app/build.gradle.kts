@@ -23,8 +23,8 @@ android {
         // 引擎 .so 以 --platform 24 交叉编译，二者保持一致
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.1.0-alpha.5"
+        versionCode = 6
+        versionName = "0.1.0-alpha.6+sig"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -61,11 +61,16 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // CI 从 Secrets 解码证书并生成 keystore.properties 后自动签名；
-            // 本地无该文件时退回未签名 release（不影响 debug 开发）。
             if (keystoreProps.isNotEmpty()) {
                 signingConfig = signingConfigs.getByName("release")
             }
+        }
+        create("ci") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".ci"
+            versionNameSuffix = "-ci"
+            matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

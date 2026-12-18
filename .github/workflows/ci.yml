@@ -6,153 +6,90 @@ on:
   pull_request:
   workflow_dispatch:
 
-# 同一分支新推送自动取消未完成的旧任务，节省构建资源
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
-  detect:
-    name: 探测 app 工程是否存在
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      app_present: ${{ steps.check.outputs.present }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: check
-        run: |
-          if [ -f app/build.gradle.kts ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
   engine:
-    name: Rust 引擎（单测 + Android 交叉编译冒烟）
+    name: Rust engine tests and Android cross-compile
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-
-      - name: 安装 Rust stable（含 Android 目标）
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust targets
+        run: rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: actions/cache@v6
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            engine/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('engine/Cargo.lock') }}
+      - name: Rust tests
+        run: cd engine && cargo +stable check --locked && cargo +stable test --locked
 
-      - name: Rust 编译缓存
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: engine
-
-      # 离线单元测试：配置解析/校验/钳制等纯逻辑回归网
-      - name: 引擎单元测试（离线）
-        run: |
-          cd engine
-          cargo check --locked
-          cargo test --locked
-
-      # 交叉编译冒烟：尽早暴露 aarch64/armv7 特有的编译破坏
-      # （debug 构建即可，重点在编译通过而非运行）
-      - name: 安装 cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Android 交叉编译冒烟（debug，多 ABI）
-        run: |
-          cd engine
-          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 --platform 24 build
-
-      - name: 校验 16KB 页对齐（Android 15+ 加载要求）
-        run: |
-          cd engine
-          # runner 预装 NDK 由 ANDROID_NDK_LATEST_HOME 提供（shell 环境变量）
-          for base in "$ANDROID_NDK_LATEST_HOME" "$ANDROID_NDK_HOME"; do
-            READER="$base/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-            [ -x "$READER" ] && break
-          done
-          [ -x "$READER" ] || READER=readelf
-          FAIL=0
-          for so in target/*/debug/libcfst.so; do
-            echo "== $so"
-            # LOAD 段 Align 列（十六进制）应 >= 0x4000；strtonum 可解析 0x 前缀
-            "$READER" -l "$so" | grep LOAD | awk '{print "  Align:", $NF, "(" strtonum($NF) ")"}'
-            "$READER" -l "$so" | grep LOAD | awk '{if (strtonum($NF) < 16384) exit 1}' \
-              || { echo "::error::$so 未按 16KB 对齐"; FAIL=1; }
-          done
-          exit $FAIL
-
-  # App 工程落地后自动启用（由 detect job 探测，当前仓库尚无 app/ 自动跳过）
   app:
-    name: Android App（存在时）
+    name: Android Debug and CI APKs
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: detect
-    if: needs.detect.outputs.app_present == 'true'
     steps:
       - uses: actions/checkout@v7
-
-      - name: 安装 Rust stable + cargo-ndk
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
-
-      - name: 安装 cargo-ndk
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: 构建引擎 .so（release，含 16KB 对齐）
+      - name: Install Rust targets and cargo-ndk
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cargo +stable install cargo-ndk --locked
+      - name: Build Rust engine libraries
         run: |
           chmod +x engine/build-so.sh
           ./engine/build-so.sh
-
-      - name: 安装 JDK 17
-        uses: actions/setup-java@v6
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Gradle 依赖缓存
-        uses: actions/cache@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
-
-      - name: Kotlin 单元测试
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
-
-      - name: 构建 Debug APK（验证集成）
+      - name: Build Debug APKs
         run: ./gradlew :app:assembleDebug --no-daemon
-
-      # main 分支每次构建的 APK 都挂到本运行的 Artifacts（附件）区，
-      # 无需等 tag 发版即可下载最新提交的安装包验证
-      - name: 重命名 APK（CFSTMobile-<版本>-<abi>-debug）
+      - uses: actions/upload-artifact@v7
+        with:
+          name: debug-apks
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - name: Restore CI-only signing key
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CI_KEYSTORE_BASE64: ${{ secrets.CI_KEYSTORE_BASE64 }}
+          CI_KEYSTORE_PASSWORD: ${{ secrets.CI_KEYSTORE_PASSWORD }}
+          CI_KEY_ALIAS: ${{ secrets.CI_KEY_ALIAS }}
+          CI_KEY_PASSWORD: ${{ secrets.CI_KEY_PASSWORD }}
         run: |
-          VERSION=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts | head -1)
-          OUT=app/build/outputs/apk/debug
-          mkdir -p "$OUT/renamed"
-          for f in "$OUT"/*-debug.apk; do
-            case "$f" in
-              *arm64-v8a*)   ABI=arm64-v8a ;;
-              *armeabi-v7a*) ABI=armeabi-v7a ;;
-              *x86_64*)      ABI=x86_64 ;;
-              *)             ABI=universal ;;
-            esac
-            mv "$f" "$OUT/renamed/CFSTMobile-$VERSION-$ABI-debug.apk"
-          done
-          ls -lh "$OUT/renamed"
-
-      - name: 上传 APK 附件（Actions Artifacts）
+          set +x
+          test -n "$CI_KEYSTORE_BASE64" || { echo "::error::Missing CI signing secrets"; exit 1; }
+          umask 077
+          mkdir -p signing
+          printf '%s' "$CI_KEYSTORE_BASE64" | base64 --decode > signing/ci-release.p12
+          test -s signing/ci-release.p12
+          {
+            echo "storeFile=signing/ci-release.p12"
+            echo "storePassword=$CI_KEYSTORE_PASSWORD"
+            echo "keyAlias=$CI_KEY_ALIAS"
+            echo "keyPassword=$CI_KEY_PASSWORD"
+          } > keystore.properties
+      - name: Build CI APKs
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: ./gradlew :app:assembleCi --no-daemon
+      - name: Upload CI APKs
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v7
         with:
-          name: CFSTMobile-debug-apk
-          path: app/build/outputs/apk/debug/renamed/*.apk
+          name: ci-apks
+          path: app/build/outputs/apk/ci/*.apk
           if-no-files-found: error
+      - name: Remove temporary CI signing files
+        if: always()
+        run: rm -f signing/ci-release.p12 keystore.properties

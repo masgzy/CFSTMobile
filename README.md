@@ -16,7 +16,10 @@
 
 </div>
 
-CFSTMobile 是一款 Android 原生的 Cloudflare IP 优选与测速应用。它不做 WebView 壳、不依赖 gomobile —— 测速核心是 Rust 编译的 `libcfst.so`,通过 JNI 直连符号供 Kotlin 调用;界面为纯 Kotlin + Jetpack Compose(Material 3),布局逐块复刻 [CFData-WEB](https://github.com/PoemMisty/CFData-WEB) 单页结构(状态横幅/官方·非标双模式/参数卡/扫描结果·详细测试双 Tab/终端日志),配色走 Material You 动态取色。导出与上传协议与 [PoemMisty/CFData-WEB](https://github.com/PoemMisty/CFData-WEB) 保持兼容,CFData 用户可以无缝迁移。
+> [!CAUTION]
+> **签名密钥更换（alpha.6+sig 起）**：此前版本使用的共享签名密钥存在泄露风险；目前没有已知的实际泄露事件。Android 不允许不同签名证书的 APK 覆盖安装。升级前请备份重要数据、卸载旧版，再安装新 APK。若不想卸载，可在兼容设备上尝试 [LSPosed CorePatch N](https://github.com/LSPosed/CorePatch/releases) 的签名校验补丁；需要相应系统支持，项目未保证所有设备都可用。CI 测试包使用独立 `.ci` 包名和 CI 签名，可与正式版并装。
+
+它不做 WebView 壳、不依赖 gomobile —— 测速核心是 Rust 编译的 `libcfst.so`,通过 JNI 直连符号供 Kotlin 调用;界面为纯 Kotlin + Jetpack Compose(Material 3),布局逐块复刻 [CFData-WEB](https://github.com/PoemMisty/CFData-WEB) 单页结构(状态横幅/官方·非标双模式/参数卡/扫描结果·详细测试双 Tab/终端日志),配色走 Material You 动态取色。导出与上传协议与 [PoemMisty/CFData-WEB](https://github.com/PoemMisty/CFData-WEB) 保持兼容,CFData 用户可以无缝迁移。
 
 > ⚠️ 非官方工具,与 Cloudflare, Inc. 无关联。仅供网络质量研究,请遵守当地法律法规。
 
