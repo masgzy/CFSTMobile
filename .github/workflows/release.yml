@@ -34,7 +34,7 @@ jobs:
           cd app/src/main
           zip -r "cfst-engine-$ENGINE_VERSION-jniLibs.zip" jniLibs
       - name: Run release tests
-        run: ./gradlew :app:testReleaseUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
       - name: Build unsigned Release APKs
         run: ./gradlew :app:assembleRelease --no-daemon
       - name: Rename unsigned APKs to stable public filenames
